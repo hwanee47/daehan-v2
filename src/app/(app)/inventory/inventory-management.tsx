@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { BarChart3, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { WorkspaceBreadcrumb } from '@/components/layout/workspace-breadcrumb';
@@ -13,7 +13,7 @@ import { DateReportPanel } from './date-report-panel';
 import { clearInventoryAdjustments, deleteInventoryTransaction, loadInventory, saveInventoryPart, saveInventoryPartner, saveInventoryTransaction } from './actions';
 import type { InventoryData, InventoryPart } from './types';
 import { downloadXlsx } from './xlsx-writer';
-import { inventoryDelta, inventoryTimeline, inventoryUsage } from './calculations.mjs';
+import { inventoryDelta, inventoryIndex, inventoryTimeline, inventoryUsage } from './calculations.mjs';
 
 const input = 'h-11 w-full rounded-sm border border-input bg-background px-3';
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -25,6 +25,9 @@ export function InventoryManagement() {
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState('');
   const [query, setQuery] = useState('');
+  const [draftQuery, setDraftQuery] = useState('');
+  const [searchPending, setSearchPending] = useState(false);
+  const requestId = useRef(0);
   const [selectedId, setSelectedId] = useState('');
   const [editPart, setEditPart] = useState<InventoryPart | null>(null);
   const [showPart, setShowPart] = useState(false);
@@ -39,20 +42,21 @@ export function InventoryManagement() {
   const [dateReportOpen, setDateReportOpen] = useState(false);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const refresh = useCallback(async () => { try { setData(await loadInventory()); } catch { setMessage('재고 정보를 불러오지 못했어요.'); } finally { setLoading(false); } }, []);
+  const [appliedDates, setAppliedDates] = useState({ from: '', to: '' });
+  const refresh = useCallback(async () => { const id = ++requestId.current; setSearchPending(true); try { const result = await loadInventory(); if (id !== requestId.current) return false; if (result.error) { setMessage(result.error); return false; } setData(result); return true; } catch { if (id === requestId.current) setMessage('재고 정보를 불러오지 못했어요.'); return false; } finally { if (id === requestId.current) { setLoading(false); setSearchPending(false); } } }, []);
   useEffect(() => { let active = true; void loadInventory().then((result) => { if (active) setData(result); }).catch(() => { if (active) setMessage('재고 정보를 불러오지 못했어요.'); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, []);
+  const index = useMemo(() => inventoryIndex(data.transactions), [data.transactions]);
   const selected = data.parts.find((part) => part.id === selectedId);
-  const transactions = inventoryTimeline(data.transactions.filter((item) => item.part_id === selectedId));
-  const filteredTransactions = transactions.filter((t) => (!fromDate || t.transaction_date >= fromDate) && (!toDate || t.transaction_date <= toDate) && (!detailAdjustmentOnly || t.adjustment));
+  const transactions = useMemo(() => inventoryTimeline(index.byPart.get(selectedId) ?? []), [index, selectedId]);
+  const filteredTransactions = transactions.filter((t) => (!appliedDates.from || t.transaction_date >= appliedDates.from) && (!appliedDates.to || t.transaction_date <= appliedDates.to) && (!detailAdjustmentOnly || t.adjustment));
   const usage = inventoryUsage(transactions);
-  const stock = (partId: string) => data.transactions.filter((t) => t.part_id === partId).reduce((sum, t) => sum + inventoryDelta(t), 0);
-  const partnerParts = data.parts.filter((p) => !partnerFilter || p.default_partner === partnerFilter || data.transactions.some((t) => t.part_id === p.id && t.partner === partnerFilter));
+  const stock = (partId: string) => index.stock.get(partId) ?? 0;
+  const partnerParts = data.parts.filter((p) => !partnerFilter || p.default_partner === partnerFilter || index.byPartner.get(partnerFilter)?.has(p.id));
   const inStockCount = partnerParts.filter((p) => stock(p.id) > 0).length;
   const totalStock = partnerParts.reduce((sum, p) => sum + stock(p.id), 0);
   const partnerPartIds = new Set(partnerParts.map((p) => p.id));
   const txnCount = data.transactions.filter((t) => partnerPartIds.has(t.part_id)).length;
-  const adjustmentCounts = new Map<string, number>();
-  for (const t of data.transactions) if (t.adjustment) adjustmentCounts.set(t.part_id, (adjustmentCounts.get(t.part_id) ?? 0) + 1);
+  const adjustmentCounts = index.adjustments;
   const shownParts = partnerParts.filter((p) => (!adjustmentOnly || adjustmentCounts.has(p.id)) && [p.model, p.code, p.spec, p.default_partner].join(' ').toLowerCase().includes(query.toLowerCase()) && (stockFilter === 'all' || (stockFilter === 'in' ? stock(p.id) > 0 : stock(p.id) <= 0))).sort((a, b) => a.model.localeCompare(b.model, 'ko') || a.code.localeCompare(b.code, 'ko'));
   const selectPart = (id: string) => { setSelectedId(id); setShowTxn(false); setDetailAdjustmentOnly(false); };
   const statusBadge = (value: number) => <span className={value <= 0 ? 'inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800' : 'inline-flex rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary'}>{value <= 0 ? '부족' : '정상'}</span>;
@@ -69,7 +73,7 @@ export function InventoryManagement() {
   const exportAllTransactions = async () => {
     const rows = [['모델', 'NUT품번', '소재규격', '거래처', '날짜', '구분', '수량', '불량 수량', '소재- 수량', '소재+ 수량', '잔여 재고', '거래처/납품처', '열처리 LOT No.', '메모']];
     for (const part of shownParts) {
-      const timeline = inventoryTimeline(data.transactions.filter((t) => t.part_id === part.id));
+      const timeline = inventoryTimeline(index.byPart.get(part.id) ?? []);
       for (const t of [...timeline].reverse()) {
         if (partnerFilter && t.partner !== partnerFilter) continue;
         rows.push([part.model, part.code, part.spec, part.default_partner, t.transaction_date, t.type === 'in' ? '입고' : '출고', String(t.qty), String(t.defect), String(t.shortage), String(t.surplus), String(t.balance), t.partner, t.lot, t.note]);
@@ -92,7 +96,7 @@ export function InventoryManagement() {
     {message && <p aria-live="polite" className="rounded-xl bg-muted p-3">{message}</p>}
     {!selected && <><div className="flex shrink-0 flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">소재 재고 리스트</h2><div className="flex flex-wrap items-center gap-2"><div className="flex min-w-0 items-center gap-2 text-sm"><span className="shrink-0 whitespace-nowrap">거래처</span><Select aria-label="거래처" className="h-11 w-40" value={partnerFilter ? `partner:${partnerFilter}` : "all"} onValueChange={(value) => setPartnerFilter(value === "all" ? "" : value.slice("partner:".length))} options={[{ label: "전체 거래처", value: "all" }, ...data.partners.map((partner) => ({ label: partner.name, value: `partner:${partner.name}` }))]} /></div><Button onClick={() => { setMessage(''); setPartnerOpen(true); }} variant="secondary">거래처 관리</Button></div></div>
     <div className="grid shrink-0 grid-cols-2 gap-3 @min-[768px]/workspace:grid-cols-5">{([['등록 부품', partnerParts.length, ''], ['총 재고 수량', totalStock, ''], ['재고 있음', inStockCount, 'in'], ['재고 없음', partnerParts.length - inStockCount, 'out'], ['총 거래 내역', txnCount, '']] as const).map(([label, value, filter]) => filter ? <button aria-pressed={stockFilter === filter} className="rounded-xl border p-4 text-left hover:bg-muted aria-pressed:border-primary" key={label} onClick={() => setStockFilter(stockFilter === filter ? 'all' : filter)} type="button"><span className="block text-sm text-muted-foreground">{label}</span><span className={`mt-1 block text-xl font-semibold ${filter === 'out' && value > 0 ? 'text-destructive' : stockFilter === filter ? 'text-primary' : ''}`}>{value.toLocaleString()}</span></button> : <div className="rounded-xl border p-4" key={label}><span className="block text-sm text-muted-foreground">{label}</span><span className="mt-1 block text-xl font-semibold">{value.toLocaleString()}</span></div>)}</div>
-    <div className="flex shrink-0 flex-wrap items-end gap-3"><label className="min-w-52 flex-1 text-sm font-semibold">검색<input className={`${input} mt-2`} onChange={(e) => setQuery(e.target.value)} placeholder="모델, 품번, 규격, 거래처" value={query} /></label><Button aria-pressed={adjustmentOnly} onClick={() => setAdjustmentOnly(!adjustmentOnly)} variant={adjustmentOnly ? "default" : "secondary"}>보정 확인 ({adjustmentCounts.size})</Button><Button onClick={() => setDateReportOpen(true)} variant="secondary">날짜별 내역</Button><Button onClick={() => void exportAllTransactions()} variant="secondary">내역 엑셀</Button><Button onClick={() => { setEditPart(null); setShowPart(true); }}>부품 등록</Button></div>
+    <form className="flex shrink-0 flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); void refresh().then((ok) => { if (ok) setQuery(draftQuery.trim()); }); }}><label className="min-w-52 flex-1 text-sm font-semibold">검색<input className={`${input} mt-2`} onChange={(e) => setDraftQuery(e.target.value)} placeholder="모델, 품번, 규격, 거래처" value={draftQuery} /></label><Button disabled={searchPending} type="submit">{searchPending ? '조회 중' : '조회'}</Button><Button disabled={searchPending} onClick={() => { setDraftQuery(''); void refresh().then((ok) => { if (ok) { setQuery(''); setPartnerFilter(''); setStockFilter('all'); setAdjustmentOnly(false); } }); }} type="button" variant="secondary">초기화</Button><Button aria-pressed={adjustmentOnly} onClick={() => setAdjustmentOnly(!adjustmentOnly)} type="button" variant={adjustmentOnly ? "default" : "secondary"}>보정 확인 ({adjustmentCounts.size})</Button><Button onClick={() => setDateReportOpen(true)} type="button" variant="secondary">날짜별 내역</Button><Button onClick={() => void exportAllTransactions()} type="button" variant="secondary">내역 엑셀</Button><Button onClick={() => { setEditPart(null); setShowPart(true); }} type="button">부품 등록</Button></form>
     </>}
     {showPart && <InventoryEditorPanel key={`part-${editPart?.id ?? "new"}`} title={editPart ? "부품 수정" : "부품 등록"} description="부품 정보를 입력해 주세요." pending={pending} onClose={() => setShowPart(false)}>{message && <p role="status" className="mb-3 text-sm">{message}</p>}<form className="grid gap-3 rounded-xl border p-4 @min-[640px]/workspace:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save(saveInventoryPart, e.currentTarget, () => setShowPart(false)); }}>
       <input name="id" type="hidden" value={editPart?.id ?? ''} />
@@ -126,15 +130,16 @@ export function InventoryManagement() {
         </div>
       </details>
       {transactions.some((t) => t.adjustment) && <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900"><span className="mr-auto">자동 보정된 내역 {transactions.filter((t) => t.adjustment).length}건</span><Button onClick={() => setDetailAdjustmentOnly(!detailAdjustmentOnly)} variant="secondary">{detailAdjustmentOnly ? '전체 내역 보기' : '보정 내역만 보기'}</Button><Button disabled={pending} onClick={() => { if (!window.confirm('이 부품의 보정 표시를 모두 해제할까요? 내역은 유지돼요.')) return; startTransition(async () => { try { const result = await clearInventoryAdjustments(selected.id); if (result.error) { setMessage(result.error); return; } setDetailAdjustmentOnly(false); setMessage('보정 표시를 해제했어요.'); await refresh(); } catch { setMessage('보정 표시를 해제하지 못했어요.'); } }); }} variant="secondary">보정 표시 모두 해제</Button></div>}
-      <SearchConditions className="mb-3 shrink-0" summary={fromDate || toDate ? `${fromDate || '시작일 없음'} ~ ${toDate || '종료일 없음'}` : undefined}>
+      <SearchConditions className="mb-3 shrink-0" summary={appliedDates.from || appliedDates.to ? `${appliedDates.from || '시작일 없음'} ~ ${appliedDates.to || '종료일 없음'}` : undefined}>
         <div className="flex flex-wrap gap-2 px-4 pt-4">{([['전체', 'all'], ['최근 3개월', '3m'], ['최근 6개월', '6m'], ['올해', 'year']] as const).map(([label, period]) => <Button key={period} onClick={() => setPeriod(period)} type="button" variant="secondary">{label}</Button>)}</div>
         <div className="grid gap-4 p-4 @min-[640px]/workspace:grid-cols-2 @min-[640px]/workspace:p-6">
           <label className="text-sm">조회 시작일<input className="mt-1 h-12 w-full rounded-sm border border-input bg-background px-3" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} /></label>
           <label className="text-sm">조회 종료일<input className="mt-1 h-12 w-full rounded-sm border border-input bg-background px-3" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} /></label>
         </div>
+        <div className="flex gap-2 px-4 pb-4"><Button disabled={searchPending} onClick={() => void refresh().then((ok) => { if (ok) setAppliedDates({ from: fromDate, to: toDate }); })} type="button">{searchPending ? '조회 중' : '조회'}</Button><Button disabled={searchPending} onClick={() => { setFromDate(''); setToDate(''); void refresh().then((ok) => { if (ok) { setAppliedDates({ from: '', to: '' }); setDetailAdjustmentOnly(false); } }); }} type="button" variant="secondary">초기화</Button></div>
       </SearchConditions>
       <div className="mb-2 flex shrink-0 items-center justify-between gap-2"><div><h3 className="font-semibold">입출고 내역</h3><p className="text-sm text-muted-foreground">행을 선택하면 수정할 수 있어요.</p></div><Button onClick={() => void exportTransactions()} variant="secondary">엑셀 다운로드</Button></div><TransactionGrid rows={[...filteredTransactions].reverse()} onEdit={(t) => { setMessage(''); setTxnId(t.id); setTxnType(t.type); setShowTxn(true); }} /></> : null}</section></div>
-    {dateReportOpen && <DateReportPanel data={data} onClose={() => setDateReportOpen(false)} />}
+    {dateReportOpen && <DateReportPanel onClose={() => setDateReportOpen(false)} />}
     {partnerOpen && <InventoryEditorPanel title="거래처 관리" description="거래처를 확인하고 새 거래처를 등록해요." pending={pending} onClose={() => setPartnerOpen(false)}>
       {message && <p aria-live="polite" className="mb-3 text-sm">{message}</p>}
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget; save(saveInventoryPartner, form, () => { form.reset(); setPartnerOpen(false); }); }}><label className="min-w-0 flex-1"><span className="sr-only">거래처 이름</span><input className={input} name="name" placeholder="거래처 이름" required /></label><Button disabled={pending} type="submit">추가</Button></form>

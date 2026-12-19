@@ -5,6 +5,23 @@ export function inventoryDelta(t) {
   return (t.type === 'in' ? t.qty : -t.qty) - (t.defect ?? 0) - (t.shortage ?? 0) + (t.surplus ?? 0);
 }
 
+/** @template {Transaction & {part_id: string, partner: string, adjustment?: string | null}} T @param {T[]} txns */
+export function inventoryIndex(txns) {
+  /** @type {Map<string, number>} */ const stock = new Map();
+  /** @type {Map<string, number>} */ const adjustments = new Map();
+  /** @type {Map<string, Set<string>>} */ const byPartner = new Map();
+  /** @type {Map<string, T[]>} */ const byPart = new Map();
+  for (const t of txns) {
+    stock.set(t.part_id, (stock.get(t.part_id) ?? 0) + inventoryDelta(t));
+    if (t.adjustment) adjustments.set(t.part_id, (adjustments.get(t.part_id) ?? 0) + 1);
+    if (!byPartner.has(t.partner)) byPartner.set(t.partner, new Set());
+    byPartner.get(t.partner).add(t.part_id);
+    if (!byPart.has(t.part_id)) byPart.set(t.part_id, []);
+    byPart.get(t.part_id).push(t);
+  }
+  return { stock, adjustments, byPartner, byPart };
+}
+
 /** @template {Transaction} T @param {T[]} txns @returns {(T & {balance: number})[]} */
 export function inventoryTimeline(txns) {
   let balance = 0;

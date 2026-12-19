@@ -12,21 +12,43 @@ async function client() {
 
 export async function loadInventory(): Promise<InventoryData> {
   const supabase = await client();
-  async function readAll(table: string) {
+  async function readAll(table: string, columns: string) {
     const rows: Record<string, unknown>[] = [];
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await supabase.from(table).select('*').order('id').range(from, from + 999);
+      const { data, error } = await supabase.from(table).select(columns).order('id').range(from, from + 999);
       if (error) throw error;
-      rows.push(...data);
+      rows.push(...data as unknown as Record<string, unknown>[]);
       if (data.length < 1000) return rows;
     }
   }
   try {
-    const [parts, partners, transactions] = await Promise.all([readAll('inventory_parts'), readAll('inventory_partners'), readAll('inventory_transactions')]);
+    const [parts, partners, transactions] = await Promise.all([readAll('inventory_parts', 'id,model,code,spec,default_partner'), readAll('inventory_partners', 'id,name'), readAll('inventory_transactions', 'id,part_id,type,qty,defect,shortage,surplus,transaction_date,note,partner,lot,adjustment,legacy_created_at,created_at')]);
     return { parts: parts as InventoryPart[], partners: partners as InventoryPartner[], transactions: transactions as InventoryTransaction[], error: null };
   } catch (error) {
     console.error('Failed to load inventory', error instanceof Error ? error.message : 'database error');
     return { parts: [], partners: [], transactions: [], error: '재고 정보를 불러오지 못했어요.' };
+  }
+}
+
+export async function loadInventoryDateReport(from: string, to: string): Promise<InventoryData> {
+  const supabase = await client();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return { parts: [], partners: [], transactions: [], error: '조회 기간을 확인해 주세요.' };
+  async function readAll(table: string, columns: string) {
+    const rows: Record<string, unknown>[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      let query = supabase.from(table).select(columns).order('id').range(offset, offset + 999);
+      if (table === 'inventory_transactions') query = query.gte('transaction_date', from).lte('transaction_date', to);
+      const { data, error } = await query;
+      if (error) throw error;
+      rows.push(...data as unknown as Record<string, unknown>[]);
+      if (data.length < 1000) return rows;
+    }
+  }
+  try {
+    const [parts, transactions] = await Promise.all([readAll('inventory_parts', 'id,model,code,spec,default_partner'), readAll('inventory_transactions', 'id,part_id,type,qty,defect,shortage,surplus,transaction_date,note,partner,lot,adjustment,legacy_created_at,created_at')]);
+    return { parts: parts as InventoryPart[], partners: [], transactions: transactions as InventoryTransaction[], error: null };
+  } catch {
+    return { parts: [], partners: [], transactions: [], error: '날짜별 내역을 불러오지 못했어요.' };
   }
 }
 
