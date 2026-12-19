@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import type { InventoryData, InventoryPart, InventoryPartner, InventoryTransaction } from './types';
+import { readInventoryPages } from './pagination.mjs';
 
 async function client() {
   const supabase = await createClient();
@@ -13,13 +14,11 @@ async function client() {
 export async function loadInventory(): Promise<InventoryData> {
   const supabase = await client();
   async function readAll(table: string, columns: string) {
-    const rows: Record<string, unknown>[] = [];
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await supabase.from(table).select(columns).order('id').range(from, from + 999);
+    return readInventoryPages(async (from, to) => {
+      const { data, error } = await supabase.from(table).select(columns).order('id').range(from, to);
       if (error) throw error;
-      rows.push(...data as unknown as Record<string, unknown>[]);
-      if (data.length < 1000) return rows;
-    }
+      return data as unknown as { id: string }[];
+    });
   }
   try {
     const [parts, partners, transactions] = await Promise.all([readAll('inventory_parts', 'id,model,code,spec,default_partner'), readAll('inventory_partners', 'id,name'), readAll('inventory_transactions', 'id,part_id,type,qty,defect,shortage,surplus,transaction_date,note,partner,lot,adjustment,legacy_created_at,created_at')]);
@@ -34,15 +33,13 @@ export async function loadInventoryDateReport(from: string, to: string): Promise
   const supabase = await client();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return { parts: [], partners: [], transactions: [], error: '조회 기간을 확인해 주세요.' };
   async function readAll(table: string, columns: string) {
-    const rows: Record<string, unknown>[] = [];
-    for (let offset = 0; ; offset += 1000) {
-      let query = supabase.from(table).select(columns).order('id').range(offset, offset + 999);
+    return readInventoryPages(async (offset, end) => {
+      let query = supabase.from(table).select(columns).order('id').range(offset, end);
       if (table === 'inventory_transactions') query = query.gte('transaction_date', from).lte('transaction_date', to);
       const { data, error } = await query;
       if (error) throw error;
-      rows.push(...data as unknown as Record<string, unknown>[]);
-      if (data.length < 1000) return rows;
-    }
+      return data as unknown as { id: string }[];
+    });
   }
   try {
     const [parts, transactions] = await Promise.all([readAll('inventory_parts', 'id,model,code,spec,default_partner'), readAll('inventory_transactions', 'id,part_id,type,qty,defect,shortage,surplus,transaction_date,note,partner,lot,adjustment,legacy_created_at,created_at')]);
