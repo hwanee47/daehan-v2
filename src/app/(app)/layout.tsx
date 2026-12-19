@@ -20,7 +20,7 @@ async function getWorkspace() {
     .select("role")
     .eq("id", user.id)
     .maybeSingle();
-  const allowedTabHrefs: AppTabHref[] = ["/inspection-reports", "/inspection-measurements", "/inspection-measurement-history"];
+  const allowedTabHrefs: AppTabHref[] = ["/inventory", "/inspection-reports", "/inspection-measurements", "/inspection-measurement-history"];
 
   if (profile?.role !== "admin") {
     return allowedTabHrefs;
