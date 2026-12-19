@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useUiStore } from "@/stores/ui-store";
 
 import { InspectionReportManagement } from "./inspection-reports/inspection-report-management";
+import { InventoryManagement } from "./inventory/inventory-management";
 import { InspectionMeasurementSheet } from "./inspection-measurements/inspection-measurement-sheet";
 import { InspectionMeasurementHistory } from "./inspection-measurement-history/inspection-measurement-history";
 import { CodeManagement } from "./master/codes/code-management";
@@ -81,8 +82,8 @@ function useVisibleLoad<T>(isVisible: boolean, load: () => Promise<T>) {
   return { result, loadError, pending: isVisible && result === null && loadError === null, setResult };
 }
 
-function PanelFrame({ children, current, fillContainer = false, parent }: { children: React.ReactNode; current: string; fillContainer?: boolean; parent: string }) {
-  return <main className={cn("@container/workspace bg-background", fillContainer ? "flex h-full min-h-0 flex-col overflow-hidden" : "min-h-svh")}><Container className={cn("py-5 @min-[640px]/workspace:py-6", fillContainer && "flex h-full min-h-0 flex-col")} size="full"><WorkspaceBreadcrumb current={current} parent={parent} /><section className={cn(fillContainer && "min-h-0 flex-1")}>{children}</section></Container></main>;
+function PanelFrame({ children, current, fillContainer = false, parent, showBreadcrumb = true }: { children: React.ReactNode; current: string; fillContainer?: boolean; parent: string; showBreadcrumb?: boolean }) {
+  return <main className={cn("@container/workspace bg-background", fillContainer ? "flex h-full min-h-0 flex-col overflow-hidden" : "min-h-svh")}><Container className={cn("py-5 @min-[640px]/workspace:py-6", fillContainer && "flex h-full min-h-0 flex-col")} size="full">{showBreadcrumb && <WorkspaceBreadcrumb current={current} parent={parent} />}<section className={cn(fillContainer && "min-h-0 flex-1")}>{children}</section></Container></main>;
 }
 
 function InspectionReportsPanel({ isVisible }: { isVisible: boolean }) {
@@ -145,6 +146,7 @@ function CodesPanel({ isVisible }: { isVisible: boolean }) {
 }
 
 export function WorkspacePanel({ href, isVisible }: { href: AppTabHref; isVisible: boolean }) {
+  if (href === "/inventory") return <PanelFrame current="재고관리" fillContainer parent="재고관리" showBreadcrumb={false}><InventoryManagement /></PanelFrame>;
   if (href === "/inspection-reports") return <InspectionReportsPanel isVisible={isVisible} />;
   if (href === "/inspection-measurements") return <InspectionMeasurementsPanel isVisible={isVisible} />;
   if (href === "/inspection-measurement-history") return <InspectionHistoryPanel isVisible={isVisible} />;

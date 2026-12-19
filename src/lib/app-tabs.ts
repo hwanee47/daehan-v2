@@ -1,4 +1,5 @@
 export const appTabs = [
+  { href: "/inventory", label: "재고관리" },
   { href: "/inspection-reports", label: "성적서 관리" },
   { href: "/inspection-measurements", label: "결과 입력" },
   { href: "/inspection-measurement-history", label: "측정 이력" },

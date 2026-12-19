@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 
 import { Container } from "./container";
 import { WorkspaceExitLink } from "./workspace-exit-link";
+import { WorkspaceMenuButton } from "./workspace-menu-button";
 
 async function getCurrentUserProfile() {
   const supabase = await createClient();
@@ -63,6 +64,7 @@ export async function AppHeader() {
         {isAuthenticated ? (
           <nav aria-label="주요 메뉴" className="flex items-center justify-self-center">
             <InspectionReportMenu />
+            <WorkspaceMenuButton className="h-11 rounded-xl px-3 font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5" href="/inventory">재고관리</WorkspaceMenuButton>
             {isAdmin ? <ReferenceInformationMenu /> : null}
           </nav>
         ) : null}
